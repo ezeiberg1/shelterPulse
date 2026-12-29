@@ -1,0 +1,99 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shelter Pulse</title>
+<meta name="claude:search" content="A demo animal rescue transparency board. Donors see what a sample shelter is working on, which pet records support each claim, and can pledge to a task. Rescuers log updates and publish them.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f3f7f6;--card:#fff;--ink:#14302d;--mute:#526b67;--line:#c5d6d2;--act:#0b6e63;--on:#fff;--a:#c2412d;--b:#b7791f;--c:#6a4c93;--d:#2f855a;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1d1b;--card:#172a27;--ink:#e5f1ee;--mute:#9db8b3;--line:#31504a;--act:#5fd0bf;--on:#08201c}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1d1b;--card:#172a27;--ink:#e5f1ee;--mute:#9db8b3;--line:#31504a;--act:#5fd0bf;--on:#08201c}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Atkinson Hyperlegible',system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:20px 16px}
+h1{font-size:1.9rem;line-height:1.15;margin:16px 0 4px}h2{font-size:1.15rem;margin:28px 0 8px}
+small,.m{color:var(--mute)}
+button,select,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 12px;max-width:100%}
+button{cursor:pointer}button.p,button[aria-pressed=true]{background:var(--act);color:var(--on);border-color:var(--act)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.bar{display:flex;height:22px;border-radius:4px;overflow:hidden;margin:8px 0}
+.s{background:var(--card);border-left:8px solid;padding:12px 14px;margin:10px 0}
+.s h3{margin:0;font-size:1.05rem}
+textarea{width:100%;box-sizing:border-box;min-height:130px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px}li{margin:4px 0}
+</style></head><body><main>
+<div class="row"><select id="sh" aria-label="Shelter"></select><button id="vd">Donor view</button><button id="vr">Rescuer view</button><button id="ve">Weekly email</button></div>
+<div id="app" aria-live="polite"></div>
+<p><small>Demo with made-up shelters, pets and costs. No money moves.</small></p>
+</main>
+<script>
+const B={med:['Active medical care','var(--a)','need ongoing treatment'],int:['Intake vetting','var(--b)','are waiting on confirmed vaccination or deworming'],long:['Long-stay and foster support','var(--c)','have been in care 90 days or more'],ready:['Ready for adoption','var(--d)','are vetted and looking for a home']};
+const P=(id,name,type,days,vac,dew,health,photos)=>({id,name,type,days,vac,dew,health,photos});
+const S=[
+{n:'City Partner Shelter (sample)',cost:{med:350,int:80,long:150,ready:30},pets:[P('C01','Milo','Dog',6,'No','No','Healthy',2),P('C02','Luna','Cat',9,'Not sure','Yes','Healthy',1),P('C03','Coco','Cat',4,'No','No','Healthy',0),P('C04','Bruno','Dog',31,'Yes','Yes','Injured',3),P('C05','Mimi','Cat',120,'Yes','Yes','Healthy',4),P('C06','Rocky','Dog',95,'Yes','Yes','Healthy',1),P('C07','Nala','Cat',20,'Yes','Yes','Healthy',5)],log:['Nala finished vetting and is ready for adoption.']},
+{n:'Kampung Foster Rescue (sample)',cost:{med:420,int:90,long:200,ready:25},pets:[P('K01','Tompok','Cat',140,'Yes','Yes','Healthy',3),P('K02','Oyen','Cat',101,'Yes','Yes','Healthy',2),P('K03','Belang','Cat',45,'Yes','Yes','Serious condition',2),P('K04','Putih','Dog',12,'Not sure','Not sure','Healthy',1)],log:['Belang had a follow-up vet visit.']}];
+S.forEach(s=>{s.live=structuredClone(s.pets);s.liveLog=[...s.log];s.pledge={}});
+const X=(date,item,rm,ref)=>({date,item,rm,ref});
+S[0].notes=`#medical Bruno had his leg dressing changed, eating well
+#intake Milo dewormed today? tak pasti, check with Aina
+#general Nala sudah ready for adoption!
+#fosters Call Mrs Tan 012-345 6789 about fostering Mimi
+#general who took the van keys`;
+S[0].spend=[X('22 Dec','Bruno X-ray and dressing',260,'R-1041'),X('23 Dec','Vaccines, 3 doses',180,'R-1042'),X('26 Dec','Cat litter and food',145,'')];
+S[1].notes=`#cats Belang breathing better after vet visit
+#cats Oyen enjoying the new scratching post
+#dogs Putih maybe vaccinated already, no card`;
+S[1].spend=[X('21 Dec','Belang vet consult and medicine',190,'R-207'),X('24 Dec','Senior cat food',96,'R-208')];
+S.forEach(s=>{s.off={};s.sent=''});
+function lines(s){return s.notes.split('\n').map(t=>t.trim()).filter(Boolean).map(t=>{const pet=s.live.find(p=>new RegExp('\\b'+p.name+'\\b','i').test(t));
+ const hold=/\d{3}[- ]?\d{3,}|@|\b(mr|mrs|encik|puan)\b/i.test(t)?'may contain private details':/\?|maybe|tak pasti/i.test(t)?'not confirmed':!pet?'no pet record matched':'';
+ return{text:t.replace(/^#\S+\s*/,''),src:t.split(' ')[0],pet,hold}})}
+function email(s){const L=lines(s),ok=L.filter(l=>!l.hold),held=L.filter(l=>l.hold),paid=s.spend.filter(x=>x.ref),use=ok.filter(l=>!s.off[l.text]);
+ const n=k=>s.live.filter(p=>bucket(p)==k).length;
+ return `<h1>Weekly donor email</h1><p class="m">A draft is prepared each Friday. It goes out only after someone at the shelter approves it. In this demo, paste notes or Slack messages below.</p>
+<label for="nt">This week’s notes</label><textarea id="nt">${esc(s.notes)}</textarea>
+<h2>Lines to include</h2>${ok.map((l,j)=>`<div><label><input type="checkbox" data-line="${j}" ${s.off[l.text]?'':'checked'}> ${esc(l.text)} <small>from ${esc(l.src)}, record ${l.pet.id}</small></label></div>`).join('')||'<p>No confirmed updates yet. Add a note that names a pet.</p>'}
+<h2>Held back</h2><ul>${held.map(l=>`<li>${esc(l.text)} <small>(${l.hold})</small></li>`).join('')}${s.spend.filter(x=>!x.ref).map(x=>`<li>${x.item}, RM${x.rm} <small>(no receipt)</small></li>`).join('')}</ul>
+<h2>Email preview</h2><div class="s" style="border-color:var(--act)"><p><b>Subject: This week at ${s.n}</b></p><p>Hello, here is what your support is part of this week.</p>
+<p><b>Where things stand</b><br>${s.live.length} animals in care: ${n('med')} in medical care, ${n('int')} in intake vetting, ${n('long')} long-stay and ${n('ready')} ready for adoption.</p>
+${use.length?`<p><b>From the team</b></p><ul>${use.map(l=>`<li>${esc(l.text)}</li>`).join('')}</ul>`:''}
+<p><b>Recent spending</b></p><ul>${paid.map(x=>`<li>${x.date}: ${x.item}, RM${x.rm} (receipt ${x.ref})</li>`).join('')}</ul><p>Receipted total: RM${paid.reduce((a,x)=>a+x.rm,0)}.</p>
+<p>If you can, a gift of any size helps with next week’s care. Thank you for being here.</p></div>
+<button class="p" id="send">Approve and send (simulated)</button><p role="status">${s.sent}</p>`}
+let i=0,view='d',open={};
+const bucket=p=>p.health!='Healthy'?'med':p.vac!='Yes'||p.dew!='Yes'?'int':p.days>=90?'long':'ready';
+const gaps=p=>[p.vac=='Not sure'&&'vaccination unknown',p.dew=='Not sure'&&'deworming unknown',!p.photos&&'no photo'].filter(Boolean);
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function donor(s){
+ const g=Object.keys(B).map(k=>[k,s.live.filter(p=>bucket(p)==k)]).filter(x=>x[1].length);
+ return `<h1>What we’re working on right now</h1><p class="m">${s.live.length} animals in care. Each is counted once, under its most urgent need.</p>
+<div class="bar" role="img" aria-label="${g.map(([k,a])=>B[k][0]+' '+a.length).join(', ')}">${g.map(([k,a])=>`<i style="flex:${a.length};background:${B[k][1]}"></i>`).join('')}</div>
+${g.map(([k,a])=>{const goal=a.length*s.cost[k],got=s.pledge[k]||0;return `<section class="s" style="border-color:${B[k][1]}"><h3>${B[k][0]}</h3><p>${a.length} of our animals ${B[k][2]}.</p>
+<progress max="${goal}" value="${got}" aria-label="Pledged"></progress><br><small>RM${got} pledged of RM${goal} (shelter estimate: RM${s.cost[k]} per animal)</small>
+<div class="row"><button class="p" data-give="${k}" ${got>=goal?'disabled':''}>${got>=goal?'Fully pledged':'Pledge RM20 (demo)'}</button><button data-open="${k}">${open[k]?'Hide':'Show'} records</button></div>
+${open[k]?'<ul>'+a.map(p=>`<li>${p.id} ${esc(p.name)}, ${p.type.toLowerCase()}, day ${p.days}. Vaccinated: ${p.vac}. Dewormed: ${p.dew}. Health: ${p.health}.</li>`).join('')+'</ul>':''}</section>`}).join('')}
+<h2>This week’s updates</h2><ul>${s.liveLog.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>
+<h2>Where recent money went</h2><ul>${s.spend.filter(x=>x.ref).map(x=>`<li>${x.date}: ${x.item}, RM${x.rm} <small>(receipt ${x.ref})</small></li>`).join('')}</ul>
+<p class="m">Sample policy: if a need ends up with more than it costs, the extra goes to medical care first.</p>`}
+function rescuer(s){
+ const f=(id,label,o)=>`<label>${label} <select id="${id}">${o.map(x=>`<option value="${x.includes('>')?x:x+'">'+x}</option>`).join('')}</select></label>`;
+ const miss=s.pets.filter(p=>gaps(p).length);
+ return `<h1>Log an update</h1><p class="m">Donors see nothing until you publish.</p>
+<div class="row"><label>Pet <select id="pet">${s.pets.map(p=>`<option value="${p.id}">${p.id} ${esc(p.name)}</option>`).join('')}</select></label>${f('fld','Field',['vac">Vaccinated','dew">Dewormed','health">Health'])}${f('val','New value',['Yes','No','Not sure','Healthy','Injured','Serious condition'])}<button id="save">Save to draft</button></div><p id="err" role="alert"></p>
+<h2>Check before publishing</h2>${miss.length?'<ul>'+miss.map(p=>`<li>${p.id} ${esc(p.name)}: ${gaps(p).join(', ')}</li>`).join('')+'</ul><p class="m">Unknown is never counted as done.</p>':'<p>No gaps found.</p>'}
+<h2>Draft updates</h2><ul>${s.log.map(t=>`<li>${esc(t)}</li>`).join('')}</ul><button class="p" id="pub">Publish to donor board</button>`}
+function draw(){const s=S[i];vd.setAttribute('aria-pressed',view=='d');vr.setAttribute('aria-pressed',view=='r');ve.setAttribute('aria-pressed',view=='e');app.innerHTML=view=='d'?donor(s):view=='e'?email(s):rescuer(s)}
+sh.innerHTML=S.map((s,n)=>`<option value="${n}">${s.n}</option>`).join('');
+sh.onchange=()=>{i=+sh.value;open={};draw()};
+vd.onclick=()=>{view='d';draw()};vr.onclick=()=>{view='r';draw()};ve.onclick=()=>{view='e';draw()};
+app.onchange=e=>{const s=S[i],t=e.target;if(t.id=='nt'){s.notes=t.value;s.sent=''}else if(t.dataset.line){const l=lines(s).filter(l=>!l.hold)[t.dataset.line];s.off[l.text]=!t.checked;s.sent=''}else return;setTimeout(draw)};
+app.onclick=e=>{const b=e.target.closest('button');if(!b)return;const s=S[i],d=b.dataset;
+ if(d.give)s.pledge[d.give]=Math.min(s.live.filter(p=>bucket(p)==d.give).length*s.cost[d.give],(s.pledge[d.give]||0)+20);
+ else if(d.open)open[d.open]=!open[d.open];
+ else if(b.id=='pub'){s.live=structuredClone(s.pets);s.liveLog=[...s.log];view='d'}
+ else if(b.id=='save'){const p=s.pets.find(p=>p.id==pet.value),k=fld.value,v=val.value;
+  if((k=='health')!=['Healthy','Injured','Serious condition'].includes(v)){err.textContent='Choose a value that fits the field: Yes, No or Not sure for vaccinated and dewormed.';return}
+  if(p[k]==v){err.textContent='That is already the recorded value.';return}
+  s.log.unshift(`${p.name} (${p.id}): ${({vac:'vaccinated',dew:'dewormed',health:'health'})[k]} changed from ${p[k]} to ${v}.`);p[k]=v}
+ else if(b.id=='send')s.sent='Approved. No real email was sent.';
+ else return;
+ draw()};
+draw();
+</script></body></html>
