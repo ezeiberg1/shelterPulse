@@ -29,7 +29,7 @@ button.main { background: var(--a); color: #fff; }
 
 <div id="home" hidden>
   <button id="add" class="main">Add a pet</button> <button id="out">Sign out</button>
-  <button id="write">Write an update</button> <button id="read">Add a note</button>
+  <button id="write">Write an update</button> <button id="read">Add a note</button> <button id="directory">Foster directory</button>
   <h2>Care due</h2>
   <div id="due"></div>
   <h2>Pets</h2>
@@ -56,7 +56,8 @@ button.main { background: var(--a); color: #fff; }
   <label>Location <select name="location_type"><option value="">Not recorded</option><option value="shelter">At the shelter</option><option value="foster">With a foster</option></select></label>
   <div id="atShelter" hidden><label>Cage or pen number <input name="pen_number"></label></div>
   <div id="atFoster" hidden>
-    <label>Foster’s name <input name="foster_name"></label>
+    <label>Foster <select name="foster_id"></select></label>
+    <label id="newName">New foster’s name <input name="foster_name"></label>
     <label>Foster’s phone <input name="foster_phone" type="tel"></label>
     <label>Foster’s email <input name="foster_email" type="email"></label>
   </div>
@@ -80,6 +81,20 @@ button.main { background: var(--a); color: #fff; }
     <button class="main">Save treatment</button>
     <button type="button" id="careCancel">Clear</button>
     <button type="button" id="careDelete" hidden>Delete this record</button>
+  </form>
+</div>
+
+<div id="fosterPage" hidden>
+  <h2>Foster directory</h2>
+  <div id="fosterList"></div>
+  <form id="fosterForm">
+    <h3 id="fosterHeading"></h3>
+    <label>Name <input name="who" required></label>
+    <label>Phone <input name="phone" type="tel"></label>
+    <label>Email <input name="email" type="email"></label>
+    <button class="main">Save foster</button>
+    <button type="button" id="fosterClear">Clear</button>
+    <button type="button" id="fosterBack">Back to list</button>
   </form>
 </div>
 
@@ -127,14 +142,14 @@ const db = supabase.createClient('https://dcqeazfgzzilnfizhogn.supabase.co',
 const $ = id => document.getElementById(id);
 const form = $('edit');
 const FIELDS = ['name','species','intake_date','health','vaccinated','dewormed','photo_count','status','private_notes','birth_date',
-  'location_type','pen_number','foster_name','foster_phone','foster_email'];
+  'location_type','pen_number','foster_id'];
 const showLocation = () => {
   const type = form.elements.location_type.value;
   $('atShelter').hidden = type !== 'shelter';
   $('atFoster').hidden = type !== 'foster';
 };
 const PUBLIC = FIELDS.slice(0, 8);
-let shelterId, editingId, noteId, pets = [];
+let shelterId, editingId, noteId, pets = [], fosters = [];
 const note = $('note');
 const reader = $('reader');
 
@@ -170,7 +185,7 @@ function openReader() {
 }
 
 const say = text => $('msg').textContent = text;
-const show = id => ['login','home','edit','note','reader'].forEach(x => $(x).hidden = x !== id);
+const show = id => ['login','home','edit','note','reader','fosterPage'].forEach(x => $(x).hidden = x !== id);
 // Care history belongs to the pet screen; open() shows it.
 const hideCare = () => $('care').hidden = true;
 async function get(query) {
@@ -224,21 +239,77 @@ function showDue(records) {
   if (!$('due').children.length) $('due').textContent = 'Nothing due in the next 14 days.';
 }
 
+const fosterName = p => fosters.find(f => f.id === p.foster_id)?.name;
+
+function fosterOptions(selected) {
+  const label = f => [f.name, f.phone || f.email].filter(Boolean).join(', ');
+  form.elements.foster_id.replaceChildren(new Option('Choose a foster', ''),
+    ...fosters.map(f => new Option(label(f), f.id)), new Option('Add a new foster…', 'new'));
+  form.elements.foster_id.value = selected ?? '';
+  fillFoster();
+}
+
+// Fills phone and email from the directory. They can be typed only for a new foster.
+function fillFoster() {
+  const els = form.elements, id = els.foster_id.value;
+  const found = fosters.find(f => f.id === id);
+  $('newName').hidden = id !== 'new';
+  els.foster_name.value = '';
+  els.foster_phone.value = found?.phone ?? '';
+  els.foster_email.value = found?.email ?? '';
+  els.foster_phone.readOnly = els.foster_email.readOnly = id !== 'new';
+}
+
+async function addFoster(name, phone, email) {
+  const added = await get(db.from('fosters').insert({ shelter_id: shelterId,
+    name: name.trim(), phone: phone.trim() || null, email: email.trim() || null }).select('*').single());
+  fosters.push(added);
+  return added;
+}
+
+const fosterForm = $('fosterForm');
+let fosterId;
+
+function editFoster(f) {
+  fosterId = f?.id;
+  fosterForm.reset();
+  if (f) Object.assign(fosterForm.elements.who, { value: f.name });
+  fosterForm.elements.phone.value = f?.phone ?? '';
+  fosterForm.elements.email.value = f?.email ?? '';
+  $('fosterHeading').textContent = f ? 'Edit ' + f.name : 'Add a foster';
+}
+
+function showFosters() {
+  hideCare();
+  $('fosterList').replaceChildren(...[...fosters].sort((a, b) => a.name.localeCompare(b.name)).map(f => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pet';
+    const theirs = pets.filter(p => p.foster_id === f.id && p.status === 'in_care').map(p => p.name);
+    b.textContent = [f.name, f.phone, f.email, theirs.length && 'fostering ' + theirs.join(', ')].filter(Boolean).join(' · ');
+    b.onclick = () => editFoster(f);
+    return b;
+  }));
+  if (!fosters.length) $('fosterList').textContent = 'No fosters yet.';
+  show('fosterPage');
+}
+
 async function list() {
   hideCare();
   // Uses the first shelter, like the donor board.
   const [shelter] = await get(db.from('shelters').select('id').limit(1));
   shelterId = shelter.id;
   pets = await get(db.from('pets').select('*').eq('shelter_id', shelterId).order('name'));
+  fosters = await get(db.from('fosters').select('*').eq('shelter_id', shelterId).order('name'));
   showDue(await get(db.from('care_records').select('*').eq('shelter_id', shelterId)));
   $('list').replaceChildren(...pets.map(p => {
     const b = document.createElement('button');
     b.className = 'pet';
-    Object.assign(b.dataset, { name: [p.name, p.pen_number, p.foster_name].filter(Boolean).join('\n').toLowerCase(), species: p.species, status: p.status });
+    Object.assign(b.dataset, { name: [p.name, p.pen_number, fosterName(p)].filter(Boolean).join('\n').toLowerCase(), species: p.species, status: p.status });
     const state = !p.published ? 'not published'
       : PUBLIC.some(f => p[f] !== p.published[f]) ? 'has unpublished changes' : 'published';
     b.textContent = `${p.name} (${p.species}, ${p.status.replace('_', ' ')}), ${state}`
-      + (p.location_type === 'foster' ? `, foster: ${p.foster_name ?? 'name missing'}`
+      + (p.location_type === 'foster' ? `, foster: ${fosterName(p) ?? 'not chosen'}`
         : p.location_type === 'shelter' ? `, pen ${p.pen_number ?? 'missing'}` : '');
     b.onclick = () => open(p);
     return b;
@@ -309,6 +380,7 @@ function open(pet) {
   editingId = pet?.id;
   form.reset();
   if (pet) FIELDS.forEach(f => form.elements[f].value = pet[f] ?? '');
+  fosterOptions(pet?.foster_id);
   showLocation();
   $('heading').textContent = pet ? 'Update ' + pet.name : 'Add a pet';
   say('');
@@ -401,12 +473,19 @@ form.onsubmit = async e => {
   row.birth_date ||= null;
   // Keep only the details that match the chosen location.
   if (row.location_type !== 'shelter') row.pen_number = '';
-  if (row.location_type !== 'foster') row.foster_name = row.foster_phone = row.foster_email = '';
-  ['location_type','pen_number','foster_name','foster_phone','foster_email'].forEach(f => row[f] ||= null);
+  if (row.location_type !== 'foster') row.foster_id = '';
+  ['location_type','pen_number','foster_id'].forEach(f => row[f] ||= null);
   row.photo_count = Number(row.photo_count);
   const buttons = form.querySelectorAll('button');
   buttons.forEach(b => b.disabled = true);
   try {
+    if (row.foster_id === 'new') {
+      const els = form.elements;
+      if (!els.foster_name.value.trim()) throw new Error('Enter the new foster’s name.');
+      const added = await addFoster(els.foster_name.value, els.foster_phone.value, els.foster_email.value);
+      row.foster_id = added.id;
+      fosterOptions(added.id); // a retry reuses this foster instead of adding them twice
+    }
     const saved = await get((editingId
       ? db.from('pets').update(row).eq('id', editingId)
       : db.from('pets').insert({ ...row, shelter_id: shelterId })).select('id').single());
@@ -428,6 +507,29 @@ $('login').onsubmit = async e => {
   list().catch(fail);
 };
 form.elements.location_type.onchange = showLocation;
+form.elements.foster_id.onchange = fillFoster;
+$('directory').onclick = () => { say(''); editFoster(); showFosters(); };
+$('fosterClear').onclick = () => editFoster();
+$('fosterBack').onclick = () => { say(''); list().catch(fail); };
+fosterForm.onsubmit = async e => {
+  e.preventDefault();
+  const { who, phone, email } = fosterForm.elements;
+  if (!who.value.trim()) return say('Enter the foster’s name.');
+  const button = e.submitter;
+  button.disabled = true;
+  try {
+    if (fosterId) {
+      const saved = await get(db.from('fosters').update({ name: who.value.trim(),
+        phone: phone.value.trim() || null, email: email.value.trim() || null })
+        .eq('id', fosterId).select('*').single());
+      fosters = fosters.map(f => f.id === saved.id ? saved : f);
+    } else await addFoster(who.value, phone.value, email.value);
+    editFoster();
+    showFosters();
+    say('Foster saved.');
+  } catch (err) { say('Could not save: ' + err.message); }
+  button.disabled = false;
+};
 $('add').onclick = () => open();
 $('write').onclick = () => openNote();
 $('read').onclick = openReader;
