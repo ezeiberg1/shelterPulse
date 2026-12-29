@@ -53,7 +53,7 @@ async function load() {
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
   const [petRows, updates, expenses] = await Promise.all([
     get(db.from('pets').select('id,published').eq('shelter_id', shelter.id)),
-    get(db.from('updates').select('public_text,approved_at')
+    get(db.from('updates').select('public_text,approved_at,pet_id')
       .eq('shelter_id', shelter.id).gte('approved_at', weekAgo)
       .order('approved_at', { ascending: false })),
     get(db.from('expenses').select('description,amount_rm,spent_on,receipt_ref')
@@ -62,6 +62,8 @@ async function load() {
   ]);
 
   const pets = petRows.map(r => r.published).filter(p => (p.status || 'in_care') === 'in_care');
+  const gone = new Set(petRows.filter(r => (r.published.status || 'in_care') !== 'in_care').map(r => r.id));
+const current = updates.filter(u => !gone.has(u.pet_id));
   const sections = Object.keys(NAMES).map(key => {
     const group = pets.filter(p => bucket(p) === key);
     if (!group.length) return '';
@@ -74,7 +76,7 @@ async function load() {
   app.innerHTML = `<h1>${esc(shelter.name)}: what we’re working on</h1>
     <p>${pets.length} animals on the board.</p>${sections}
     <h2>This week’s updates</h2>
-    <ul>${updates.map(u => `<li>${esc(u.public_text)}</li>`).join('') || '<li>No updates this week.</li>'}</ul>
+    <ul>${current.map(u => `<li>${esc(u.public_text)}</li>`).join('') || '<li>No updates this week.</li>'}</ul>
     <h2>Where recent money went</h2>
     <ul>${expenses.map(x => `<li>${esc(x.spent_on)}: ${esc(x.description)}, RM${x.amount_rm} (receipt ${esc(x.receipt_ref)})</li>`).join('') || '<li>No receipted spending yet.</li>'}</ul>
     <p>${esc(shelter.surplus_policy)}</p>`;
