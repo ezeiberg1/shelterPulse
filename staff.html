@@ -29,7 +29,7 @@ button.main { background: var(--a); color: #fff; }
 
 <div id="home" hidden>
   <button id="add" class="main">Add a pet</button> <button id="out">Sign out</button>
-  <button id="write">Write an update</button>
+  <button id="write">Write an update</button> <button id="read">Add a note</button>
   <h2>Pets</h2>
   <div id="list"></div>
   <h2>Updates</h2>
@@ -70,6 +70,25 @@ button.main { background: var(--a); color: #fff; }
   <button type="button" id="noteBack">Back to list</button>
 </form>
 
+<form id="reader" hidden>
+  <h2>Add a note</h2>
+  <label>Pet <select name="pet_id" required></select></label>
+  <label>Note <textarea name="text" rows="4" required></textarea></label>
+  <button type="button" id="suggest" class="main">Suggest changes</button>
+  <div id="confirm" hidden>
+    <h3>Check before saving</h3>
+    <p>These are guesses from keywords. Compare each one with the note.</p>
+    <label>Health <select name="health"><option value="">No change</option><option value="healthy">Healthy</option><option value="injured">Injured</option><option value="serious">Serious</option></select></label>
+    <label>Vaccinated <select name="vaccinated"><option value="">No change</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+    <label>Dewormed <select name="dewormed"><option value="">No change</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+    <label>Status (changes the donor board straight away) <select name="status"><option value="">No change</option><option value="in_care">In care</option><option value="adopted">Adopted</option><option value="transferred">Transferred</option></select></label>
+    <label>Type of work <select name="workstream"><option value="">Choose one</option><option value="medical">Active medical care</option><option value="intake">Intake vetting</option><option value="long_stay">Long-stay and foster support</option><option value="ready">Ready for adoption</option></select></label>
+    <label>Draft update for donors (optional) <textarea name="public_text" rows="3"></textarea></label>
+    <button class="main">Confirm and save</button>
+  </div>
+  <button type="button" id="readerBack">Back to list</button>
+</form>
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 // Separate storageKey so signing in here does not sign in the donor board.
@@ -81,9 +100,40 @@ const FIELDS = ['name','species','intake_date','health','vaccinated','dewormed',
 const PUBLIC = FIELDS.slice(0, 8);
 let shelterId, editingId, noteId, pets = [];
 const note = $('note');
+const reader = $('reader');
+
+// Keyword rules (the baseline to beat later). Unclear or conflicting means no change.
+const NOT = /\b(not|no|never|needs?|yet to|\w+n't)\b/;
+const UNSURE = /\?|\b(will|tomorrow|next|appointment|maybe|unsure)\b/;
+function readNote(text) {
+  const found = { health: new Set(), vaccinated: new Set(), dewormed: new Set(), status: new Set() };
+  for (const c of text.toLowerCase().split(/[.!;,\n]+|\b(?:but|and)\b/)) {
+    if (UNSURE.test(c)) continue;
+    const no = NOT.test(c);
+    if (/vaccin/.test(c)) found.vaccinated.add(no ? 'no' : 'yes');
+    if (/deworm/.test(c)) found.dewormed.add(no ? 'no' : 'yes');
+    if (no) continue;
+    if (/\b(serious|critical|emergency)/.test(c)) found.health.add('serious');
+    else if (/\b(injur|wound|fractur)/.test(c)) found.health.add('injured');
+    else if (/\b(healthy)\b/.test(c)) found.health.add('healthy');
+    if (/\badopted\b/.test(c)) found.status.add('adopted');
+    if (/\btransferred\b/.test(c)) found.status.add('transferred');
+  }
+  if (found.health.has('serious')) found.health.delete('injured');
+  return Object.fromEntries(Object.entries(found).map(([k, v]) => [k, v.size === 1 ? [...v][0] : '']));
+}
+
+function openReader() {
+  reader.reset();
+  reader.elements.pet_id.replaceChildren(new Option('Choose a pet', ''),
+    ...pets.map(p => new Option(`${p.name} (${p.species}, ${p.status.replace('_', ' ')})`, p.id)));
+  $('confirm').hidden = true;
+  say('');
+  show('reader');
+}
 
 const say = text => $('msg').textContent = text;
-const show = id => ['login','home','edit','note'].forEach(x => $(x).hidden = x !== id);
+const show = id => ['login','home','edit','note','reader'].forEach(x => $(x).hidden = x !== id);
 async function get(query) {
   const { data, error } = await query;
   if (error) throw error;
@@ -192,6 +242,41 @@ $('login').onsubmit = async e => {
 };
 $('add').onclick = () => open();
 $('write').onclick = () => openNote();
+$('read').onclick = openReader;
+$('readerBack').onclick = () => { say(''); list().catch(fail); };
+// Editing the note hides old suggestions.
+reader.elements.text.oninput = () => $('confirm').hidden = true;
+$('suggest').onclick = () => {
+  const els = reader.elements;
+  if (!els.text.value.trim()) return say('Write or paste a note first.');
+  const guess = readNote(els.text.value);
+  Object.entries(guess).forEach(([k, v]) => els[k].value = v);
+  els.workstream.value = ['injured','serious'].includes(guess.health) ? 'medical'
+    : guess.vaccinated || guess.dewormed ? 'intake' : '';
+  $('confirm').hidden = false;
+  say('');
+};
+reader.onsubmit = async e => {
+  e.preventDefault();
+  if ($('confirm').hidden) return;
+  const els = reader.elements;
+  const changes = Object.fromEntries(['health','vaccinated','dewormed','status']
+    .filter(f => els[f].value).map(f => [f, els[f].value]));
+  const public_text = els.public_text.value.trim();
+  if (!Object.keys(changes).length && !public_text) return say('Nothing to save yet.');
+  if (public_text && !els.workstream.value) return say('Choose a type of work for the update.');
+  const button = e.submitter;
+  button.disabled = true;
+  try {
+    const id = els.pet_id.value;
+    if (Object.keys(changes).length) await get(db.from('pets').update(changes).eq('id', id).select('id').single());
+    if (public_text) await get(db.from('updates').insert({ shelter_id: shelterId, pet_id: id,
+      workstream: els.workstream.value, public_text, source_text: els.text.value.trim() }));
+    await list();
+    say('Saved. Publish the pet or approve the draft when ready.');
+  } catch (err) { say('Could not save: ' + err.message); }
+  button.disabled = false;
+};
 $('noteBack').onclick = () => { say(''); list().catch(fail); };
 $('back').onclick = () => { say(''); list().catch(fail); };
 $('out').onclick = async () => { await db.auth.signOut(); say(''); show('login'); };
