@@ -29,7 +29,11 @@ button.main { background: var(--a); color: #fff; }
 
 <div id="home" hidden>
   <button id="add" class="main">Add a pet</button> <button id="out">Sign out</button>
+  <button id="write">Write an update</button>
+  <h2>Pets</h2>
   <div id="list"></div>
+  <h2>Updates</h2>
+  <div id="notes"></div>
 </div>
 
 <form id="edit" hidden>
@@ -49,6 +53,23 @@ button.main { background: var(--a); color: #fff; }
   <button type="button" id="back">Back to list</button>
 </form>
 
+<form id="note" hidden>
+  <h2 id="noteHeading"></h2>
+  <label>About which pet? <select name="pet_id"></select></label>
+  <label>Type of work <select name="workstream" required>
+    <option value="">Choose one</option>
+    <option value="medical">Active medical care</option>
+    <option value="intake">Intake vetting</option>
+    <option value="long_stay">Long-stay and foster support</option>
+    <option value="ready">Ready for adoption</option>
+  </select></label>
+  <label>Update for donors <textarea name="public_text" rows="4" required></textarea></label>
+  <p>Changing an approved update removes its approval until you approve it again.</p>
+  <button value="save">Save draft</button>
+  <button value="approve" class="main">Approve and show to donors</button>
+  <button type="button" id="noteBack">Back to list</button>
+</form>
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 // Separate storageKey so signing in here does not sign in the donor board.
@@ -58,10 +79,11 @@ const $ = id => document.getElementById(id);
 const form = $('edit');
 const FIELDS = ['name','species','intake_date','health','vaccinated','dewormed','photo_count','status','private_notes'];
 const PUBLIC = FIELDS.slice(0, 8);
-let shelterId, editingId;
+let shelterId, editingId, noteId, pets = [];
+const note = $('note');
 
 const say = text => $('msg').textContent = text;
-const show = id => ['login','home','edit'].forEach(x => $(x).hidden = x !== id);
+const show = id => ['login','home','edit','note'].forEach(x => $(x).hidden = x !== id);
 async function get(query) {
   const { data, error } = await query;
   if (error) throw error;
@@ -72,7 +94,7 @@ async function list() {
   // Uses the first shelter, like the donor board.
   const [shelter] = await get(db.from('shelters').select('id').limit(1));
   shelterId = shelter.id;
-  const pets = await get(db.from('pets').select('*').eq('shelter_id', shelterId).order('name'));
+  pets = await get(db.from('pets').select('*').eq('shelter_id', shelterId).order('name'));
   $('list').replaceChildren(...pets.map(p => {
     const b = document.createElement('button');
     b.className = 'pet';
@@ -83,8 +105,52 @@ async function list() {
     return b;
   }));
   if (!pets.length) $('list').textContent = 'No pets to show. Add one, or check that your account is linked to this shelter.';
+  const updates = await get(db.from('updates').select('id,pet_id,workstream,public_text,approved_at')
+    .eq('shelter_id', shelterId).order('created_at', { ascending: false }));
+  $('notes').replaceChildren(...updates.map(u => {
+    const b = document.createElement('button');
+    b.className = 'pet';
+    const about = pets.find(p => p.id === u.pet_id)?.name ?? 'General';
+    b.textContent = `${u.approved_at ? 'Approved' : 'Draft'}, ${about}: ${u.public_text}`;
+    b.onclick = () => openNote(u);
+    return b;
+  }));
+  if (!updates.length) $('notes').textContent = 'No updates yet.';
   show('home');
 }
+
+function openNote(u) {
+  noteId = u?.id;
+  note.reset();
+  note.elements.pet_id.replaceChildren(new Option('General shelter update', ''),
+    ...pets.map(p => new Option(`${p.name} (${p.species}, ${p.status.replace('_', ' ')})`, p.id)));
+  if (u) ['pet_id','workstream','public_text'].forEach(f => note.elements[f].value = u[f] ?? '');
+  $('noteHeading').textContent = u ? 'Edit update' : 'Write an update';
+  say('');
+  show('note');
+}
+
+note.onsubmit = async e => {
+  e.preventDefault();
+  const approve = e.submitter?.value === 'approve';
+  const els = note.elements;
+  const row = { pet_id: els.pet_id.value || null, workstream: els.workstream.value,
+    public_text: els.public_text.value.trim() };
+  if (!row.public_text) return say('Write the update first.');
+  const buttons = note.querySelectorAll('button');
+  buttons.forEach(b => b.disabled = true);
+  try {
+    let saved = await get((noteId
+      ? db.from('updates').update(row).eq('id', noteId)
+      : db.from('updates').insert({ ...row, shelter_id: shelterId })).select('id,approved_at').single());
+    noteId = saved.id;
+    // Approval must be its own change: the database clears it when anything else changes.
+    if (approve) await get(db.from('updates').update({ approved_at: new Date().toISOString() }).eq('id', noteId));
+    await list();
+    say(approve ? 'Approved.' : 'Saved.');
+  } catch (err) { say('Could not save: ' + err.message); }
+  buttons.forEach(b => b.disabled = false);
+};
 
 function open(pet) {
   editingId = pet?.id;
@@ -125,6 +191,8 @@ $('login').onsubmit = async e => {
   list().catch(fail);
 };
 $('add').onclick = () => open();
+$('write').onclick = () => openNote();
+$('noteBack').onclick = () => { say(''); list().catch(fail); };
 $('back').onclick = () => { say(''); list().catch(fail); };
 $('out').onclick = async () => { await db.auth.signOut(); say(''); show('login'); };
 
