@@ -30,6 +30,8 @@ button.main { background: var(--a); color: #fff; }
 <div id="home" hidden>
   <button id="add" class="main">Add a pet</button> <button id="out">Sign out</button>
   <button id="write">Write an update</button> <button id="read">Add a note</button>
+  <h2>Care due</h2>
+  <div id="due"></div>
   <h2>Pets</h2>
   <div id="list"></div>
   <h2>Updates</h2>
@@ -160,12 +162,58 @@ async function get(query) {
   return data;
 }
 
+const localDate = d => d.toLocaleDateString('en-CA'); // YYYY-MM-DD
+
+// A due date is settled once a later treatment of the same kind is recorded.
+// Vaccines must also have the same name.
+function stillDue(records) {
+  const kind = c => [c.pet_id, c.care_type,
+    c.care_type === 'vaccine' ? (c.item ?? '').trim().toLowerCase() : ''].join('|');
+  return records.filter(r => r.next_due && !records.some(s =>
+    s !== r && kind(s) === kind(r) && s.date_given &&
+    (r.date_given ? s.date_given > r.date_given : s.date_given >= localDate(new Date(r.created_at)))));
+}
+
+function showDue(records) {
+  const today = localDate(new Date());
+  const later = new Date();
+  later.setDate(later.getDate() + 14);
+  const soon = localDate(later);
+  const inCare = new Map(pets.filter(p => p.status === 'in_care').map(p => [p.id, p]));
+  const due = stillDue(records).filter(r => inCare.has(r.pet_id) && r.next_due <= soon)
+    .sort((a, b) => a.next_due.localeCompare(b.next_due));
+  const label = r => `${inCare.get(r.pet_id).name}: ${$('careForm').elements.care_type
+    .querySelector(`[value="${r.care_type}"]`).text}${r.item ? ' (' + r.item + ')' : ''}, due ${r.next_due}`;
+  const missing = [...inCare.values()].map(p => {
+    const gaps = [!p.birth_date && 'birth date',
+      !records.some(r => r.pet_id === p.id) && 'care history'].filter(Boolean);
+    return gaps.length && [p, `${p.name}: no ${gaps.join(' or ')}`];
+  }).filter(Boolean);
+  const groups = [
+    ['Overdue', due.filter(r => r.next_due < today).map(r => [inCare.get(r.pet_id), label(r)])],
+    ['Due in the next 14 days', due.filter(r => r.next_due >= today).map(r => [inCare.get(r.pet_id), label(r)])],
+    ['Missing details', missing]];
+  $('due').replaceChildren(...groups.filter(([, rows]) => rows.length).flatMap(([title, rows]) => {
+    const h = document.createElement('h3');
+    h.textContent = `${title} (${rows.length})`;
+    return [h, ...rows.map(([pet, text]) => {
+      const b = document.createElement('button');
+      b.className = 'pet';
+      b.textContent = text;
+      b.onclick = () => open(pet);
+      return b;
+    })];
+  }));
+  if (!$('due').children.length) $('due').textContent = 'Nothing due in the next 14 days.';
+}
+
 async function list() {
   hideCare();
   // Uses the first shelter, like the donor board.
   const [shelter] = await get(db.from('shelters').select('id').limit(1));
   shelterId = shelter.id;
   pets = await get(db.from('pets').select('*').eq('shelter_id', shelterId).order('name'));
+  showDue(await get(db.from('care_records').select('*').eq('shelter_id', shelterId)));
   $('list').replaceChildren(...pets.map(p => {
     const b = document.createElement('button');
     b.className = 'pet';
