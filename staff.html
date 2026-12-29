@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shelter Pulse staff</title>
+<style>
+:root { color-scheme: light dark; --a: #0b6e63; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: auto; padding: 20px; }
+label { display: block; margin: 12px 0; font-weight: 600; }
+input, select, textarea, button { font: inherit; padding: 10px; border-radius: 6px; }
+input, select, textarea { display: block; width: 100%; box-sizing: border-box; border: 1px solid #888; font-weight: 400; }
+button { border: 2px solid var(--a); background: none; color: inherit; cursor: pointer; }
+button.main { background: var(--a); color: #fff; }
+.pet { display: block; width: 100%; text-align: left; margin: 6px 0; border-width: 0 0 0 6px; }
+[hidden] { display: none; }
+#msg { min-height: 1.5em; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Shelter Pulse staff</h1>
+<p id="msg" role="status"></p>
+
+<form id="login" hidden>
+  <label>Email <input name="email" type="email" required></label>
+  <label>Password <input name="password" type="password" required></label>
+  <button class="main">Sign in</button>
+</form>
+
+<div id="home" hidden>
+  <button id="add" class="main">Add a pet</button> <button id="out">Sign out</button>
+  <div id="list"></div>
+</div>
+
+<form id="edit" hidden>
+  <h2 id="heading"></h2>
+  <label>Name <input name="name" required></label>
+  <label>Species <select name="species"><option>cat</option><option>dog</option></select></label>
+  <label>Intake date <input name="intake_date" type="date"></label>
+  <label>Health <select name="health"><option>unknown</option><option>healthy</option><option>injured</option><option>serious</option></select></label>
+  <label>Vaccinated <select name="vaccinated"><option>unknown</option><option>yes</option><option>no</option></select></label>
+  <label>Dewormed <select name="dewormed"><option>unknown</option><option>yes</option><option>no</option></select></label>
+  <label>Number of photos <input name="photo_count" type="number" min="0" value="0" required></label>
+  <label>Status <select name="status"><option value="in_care">In care</option><option value="adopted">Adopted</option><option value="transferred">Transferred</option></select></label>
+  <label>Private notes (donors never see these) <textarea name="private_notes" rows="3"></textarea></label>
+  <p>Save keeps changes private, except status, which updates the donor board straight away for published pets.</p>
+  <button value="save">Save</button>
+  <button value="publish" class="main">Save and publish to donors</button>
+  <button type="button" id="back">Back to list</button>
+</form>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Separate storageKey so signing in here does not sign in the donor board.
+const db = supabase.createClient('https://dcqeazfgzzilnfizhogn.supabase.co',
+  'sb_publishable_Hd4scN683iWkDP3cT33Nfg_ipVUKhhI', { auth: { storageKey: 'sp-staff' } });
+const $ = id => document.getElementById(id);
+const form = $('edit');
+const FIELDS = ['name','species','intake_date','health','vaccinated','dewormed','photo_count','status','private_notes'];
+const PUBLIC = FIELDS.slice(0, 8);
+let shelterId, editingId;
+
+const say = text => $('msg').textContent = text;
+const show = id => ['login','home','edit'].forEach(x => $(x).hidden = x !== id);
+async function get(query) {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+}
+
+async function list() {
+  // Uses the first shelter, like the donor board.
+  const [shelter] = await get(db.from('shelters').select('id').limit(1));
+  shelterId = shelter.id;
+  const pets = await get(db.from('pets').select('*').eq('shelter_id', shelterId).order('name'));
+  $('list').replaceChildren(...pets.map(p => {
+    const b = document.createElement('button');
+    b.className = 'pet';
+    const state = !p.published ? 'not published'
+      : PUBLIC.some(f => p[f] !== p.published[f]) ? 'has unpublished changes' : 'published';
+    b.textContent = `${p.name} (${p.species}, ${p.status.replace('_', ' ')}), ${state}`;
+    b.onclick = () => open(p);
+    return b;
+  }));
+  if (!pets.length) $('list').textContent = 'No pets to show. Add one, or check that your account is linked to this shelter.';
+  show('home');
+}
+
+function open(pet) {
+  editingId = pet?.id;
+  form.reset();
+  if (pet) FIELDS.forEach(f => form.elements[f].value = pet[f] ?? '');
+  $('heading').textContent = pet ? 'Update ' + pet.name : 'Add a pet';
+  say('');
+  show('edit');
+}
+
+form.onsubmit = async e => {
+  e.preventDefault();
+  const publish = e.submitter?.value === 'publish';
+  const row = Object.fromEntries(FIELDS.map(f => [f, form.elements[f].value.trim()]));
+  row.intake_date ||= null;
+  row.photo_count = Number(row.photo_count);
+  const buttons = form.querySelectorAll('button');
+  buttons.forEach(b => b.disabled = true);
+  try {
+    const saved = await get((editingId
+      ? db.from('pets').update(row).eq('id', editingId)
+      : db.from('pets').insert({ ...row, shelter_id: shelterId })).select('id').single());
+    editingId = saved.id; // a retry updates this pet instead of adding it twice
+    if (publish) await get(db.rpc('publish_pet', { p: saved.id }));
+    await list();
+    say(publish ? 'Published.' : 'Saved.');
+  } catch (err) { say('Could not save: ' + err.message); }
+  buttons.forEach(b => b.disabled = false);
+};
+
+const fail = e => say('Could not load: ' + e.message);
+$('login').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const { error } = await db.auth.signInWithPassword({ email: f.email.value, password: f.password.value });
+  if (error) return say('Could not sign in: ' + error.message);
+  say('');
+  list().catch(fail);
+};
+$('add').onclick = () => open();
+$('back').onclick = () => { say(''); list().catch(fail); };
+$('out').onclick = async () => { await db.auth.signOut(); say(''); show('login'); };
+
+db.auth.getSession().then(({ data }) => data.session ? list().catch(fail) : show('login'));
+</script>
+</body>
+</html>
