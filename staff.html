@@ -40,6 +40,7 @@ button.main { background: var(--a); color: #fff; }
   <h2 id="heading"></h2>
   <label>Name <input name="name" required></label>
   <label>Species <select name="species"><option>cat</option><option>dog</option></select></label>
+  <label>Birth date (estimate is fine) <input name="birth_date" type="date"></label>
   <label>Intake date <input name="intake_date" type="date"></label>
   <label>Health <select name="health"><option>unknown</option><option>healthy</option><option>injured</option><option>serious</option></select></label>
   <label>Vaccinated <select name="vaccinated"><option>unknown</option><option>yes</option><option>no</option></select></label>
@@ -52,6 +53,22 @@ button.main { background: var(--a); color: #fff; }
   <button value="publish" class="main">Save and publish to donors</button>
   <button type="button" id="back">Back to list</button>
 </form>
+
+<div id="care" hidden>
+  <h2>Care history</h2>
+  <p id="age"></p>
+  <div id="records"></div>
+  <form id="careForm">
+    <h3 id="careHeading">Add a treatment</h3>
+    <label>Care type <select name="care_type" required><option value="">Choose one</option><option value="vaccine">Vaccine</option><option value="deworming">Deworming</option><option value="flea_tick">Flea and tick</option><option value="dental">Dental check</option><option value="spay_neuter">Spay or neuter</option></select></label>
+    <label>Which vaccine or product (optional) <input name="item"></label>
+    <label>Date given (leave empty if not done yet) <input name="date_given" type="date"></label>
+    <label>Next due, from your vet (optional) <input name="next_due" type="date"></label>
+    <button class="main">Save treatment</button>
+    <button type="button" id="careCancel">Clear</button>
+    <button type="button" id="careDelete" hidden>Delete this record</button>
+  </form>
+</div>
 
 <form id="note" hidden>
   <h2 id="noteHeading"></h2>
@@ -96,7 +113,7 @@ const db = supabase.createClient('https://dcqeazfgzzilnfizhogn.supabase.co',
   'sb_publishable_Hd4scN683iWkDP3cT33Nfg_ipVUKhhI', { auth: { storageKey: 'sp-staff' } });
 const $ = id => document.getElementById(id);
 const form = $('edit');
-const FIELDS = ['name','species','intake_date','health','vaccinated','dewormed','photo_count','status','private_notes'];
+const FIELDS = ['name','species','intake_date','health','vaccinated','dewormed','photo_count','status','private_notes','birth_date'];
 const PUBLIC = FIELDS.slice(0, 8);
 let shelterId, editingId, noteId, pets = [];
 const note = $('note');
@@ -124,6 +141,7 @@ function readNote(text) {
 }
 
 function openReader() {
+  hideCare();
   reader.reset();
   reader.elements.pet_id.replaceChildren(new Option('Choose a pet', ''),
     ...pets.map(p => new Option(`${p.name} (${p.species}, ${p.status.replace('_', ' ')})`, p.id)));
@@ -134,6 +152,8 @@ function openReader() {
 
 const say = text => $('msg').textContent = text;
 const show = id => ['login','home','edit','note','reader'].forEach(x => $(x).hidden = x !== id);
+// Care history belongs to the pet screen; open() shows it.
+const hideCare = () => $('care').hidden = true;
 async function get(query) {
   const { data, error } = await query;
   if (error) throw error;
@@ -141,6 +161,7 @@ async function get(query) {
 }
 
 async function list() {
+  hideCare();
   // Uses the first shelter, like the donor board.
   const [shelter] = await get(db.from('shelters').select('id').limit(1));
   shelterId = shelter.id;
@@ -170,6 +191,7 @@ async function list() {
 }
 
 function openNote(u) {
+  hideCare();
   noteId = u?.id;
   note.reset();
   note.elements.pet_id.replaceChildren(new Option('General shelter update', ''),
@@ -209,13 +231,92 @@ function open(pet) {
   $('heading').textContent = pet ? 'Update ' + pet.name : 'Add a pet';
   say('');
   show('edit');
+  hideCare();
+  if (pet) {
+    $('care').hidden = false;
+    $('age').textContent = ageText(pet);
+    $('records').textContent = 'Loading…';
+    clearCare();
+    loadCare(pet.id).catch(fail);
+  }
 }
+
+const careForm = $('careForm');
+const CARE = ['care_type','item','date_given','next_due'];
+let careId;
+
+function ageText(pet) {
+  if (!pet.birth_date) return 'Age unknown. Add a birth date above and save.';
+  const born = new Date(pet.birth_date), now = new Date();
+  const months = (now.getFullYear() - born.getFullYear()) * 12 + now.getMonth() - born.getMonth()
+    - (now.getDate() < born.getDate() ? 1 : 0);
+  const stage = months >= 12 ? 'adult' : pet.species === 'dog' ? 'puppy' : 'kitten';
+  return `About ${months} months old (${stage}).`;
+}
+
+function clearCare() {
+  careId = undefined;
+  careForm.reset();
+  $('careHeading').textContent = 'Add a treatment';
+  $('careDelete').hidden = true;
+}
+
+async function loadCare(petId) {
+  const rows = await get(db.from('care_records').select('*').eq('pet_id', petId)
+    .order('created_at', { ascending: false }));
+  if (petId !== editingId) return; // another pet was opened while loading
+  const today = new Date().toLocaleDateString('en-CA');
+  $('records').replaceChildren(...rows.map(c => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pet';
+    b.textContent = [careForm.elements.care_type.querySelector(`[value="${c.care_type}"]`).text,
+      c.item, c.date_given ? 'given ' + c.date_given : 'not done yet',
+      c.next_due && `due ${c.next_due}${c.next_due < today ? ' (date passed)' : ''}`].filter(Boolean).join(', ');
+    b.onclick = () => {
+      careId = c.id;
+      CARE.forEach(f => careForm.elements[f].value = c[f] ?? '');
+      $('careHeading').textContent = 'Edit treatment';
+      $('careDelete').hidden = false;
+    };
+    return b;
+  }));
+  if (!rows.length) $('records').textContent = 'No treatments recorded yet.';
+}
+
+async function changeCare(query, done) {
+  const petId = editingId;
+  try {
+    await get(query);
+    clearCare();
+    await loadCare(petId);
+    say(done);
+  } catch (err) { say('Could not save: ' + err.message); }
+}
+
+careForm.onsubmit = async e => {
+  e.preventDefault();
+  const row = Object.fromEntries(CARE.map(f => [f, careForm.elements[f].value.trim() || null]));
+  if (!row.date_given && !row.next_due) return say('Enter the date given or the next due date.');
+  const button = e.submitter;
+  button.disabled = true;
+  await changeCare(careId
+    ? db.from('care_records').update(row).eq('id', careId)
+    : db.from('care_records').insert({ ...row, pet_id: editingId, shelter_id: shelterId }), 'Treatment saved.');
+  button.disabled = false;
+};
+$('careCancel').onclick = clearCare;
+$('careDelete').onclick = () => {
+  if (confirm('Delete this treatment record?'))
+    changeCare(db.from('care_records').delete().eq('id', careId), 'Record deleted.');
+};
 
 form.onsubmit = async e => {
   e.preventDefault();
   const publish = e.submitter?.value === 'publish';
   const row = Object.fromEntries(FIELDS.map(f => [f, form.elements[f].value.trim()]));
   row.intake_date ||= null;
+  row.birth_date ||= null;
   row.photo_count = Number(row.photo_count);
   const buttons = form.querySelectorAll('button');
   buttons.forEach(b => b.disabled = true);
