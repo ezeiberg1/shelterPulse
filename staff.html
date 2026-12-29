@@ -275,7 +275,7 @@ async function loadCare(petId) {
       c.next_due && `due ${c.next_due}${c.next_due < today ? ' (date passed)' : ''}`].filter(Boolean).join(', ');
     b.onclick = () => {
       careId = c.id;
-      CARE.forEach(f => careForm.elements[f].value = c[f] ?? '');
+      CARE.forEach(f => careForm.elements.namedItem(f).value = c[f] ?? '');
       $('careHeading').textContent = 'Edit treatment';
       $('careDelete').hidden = false;
     };
@@ -296,7 +296,7 @@ async function changeCare(query, done) {
 
 careForm.onsubmit = async e => {
   e.preventDefault();
-  const row = Object.fromEntries(CARE.map(f => [f, careForm.elements[f].value.trim() || null]));
+  const row = Object.fromEntries(CARE.map(f => [f, careForm.elements.namedItem(f).value.trim() || null]));
   if (!row.date_given && !row.next_due) return say('Enter the date given or the next due date.');
   const button = e.submitter;
   button.disabled = true;
