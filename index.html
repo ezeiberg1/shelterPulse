@@ -61,7 +61,7 @@ async function load() {
       .order('spent_on', { ascending: false }).limit(10))
   ]);
 
-  const pets = petRows.map(r => r.published);
+  const pets = petRows.map(r => r.published).filter(p => (p.status || 'in_care') === 'in_care');
   const sections = Object.keys(NAMES).map(key => {
     const group = pets.filter(p => bucket(p) === key);
     if (!group.length) return '';
