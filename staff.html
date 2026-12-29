@@ -33,7 +33,7 @@ button.main { background: var(--a); color: #fff; }
   <h2>Care due</h2>
   <div id="due"></div>
   <h2>Pets</h2>
-  <label>Search by name <input id="search" type="search"></label>
+  <label>Search by name, pen or foster <input id="search" type="search"></label>
   <label>Species <select id="species"><option value="">Dogs and cats</option><option value="dog">Dogs</option><option value="cat">Cats</option></select></label>
   <label>Status <select id="statusFilter"><option value="in_care">In care</option><option value="adopted">Adopted</option><option value="transferred">Transferred</option><option value="">All</option></select></label>
   <p id="count"></p>
@@ -53,6 +53,13 @@ button.main { background: var(--a); color: #fff; }
   <label>Dewormed <select name="dewormed"><option>unknown</option><option>yes</option><option>no</option></select></label>
   <label>Number of photos <input name="photo_count" type="number" min="0" value="0" required></label>
   <label>Status <select name="status"><option value="in_care">In care</option><option value="adopted">Adopted</option><option value="transferred">Transferred</option></select></label>
+  <label>Location <select name="location_type"><option value="">Not recorded</option><option value="shelter">At the shelter</option><option value="foster">With a foster</option></select></label>
+  <div id="atShelter" hidden><label>Cage or pen number <input name="pen_number"></label></div>
+  <div id="atFoster" hidden>
+    <label>Foster’s name <input name="foster_name"></label>
+    <label>Foster’s phone <input name="foster_phone" type="tel"></label>
+    <label>Foster’s email <input name="foster_email" type="email"></label>
+  </div>
   <label>Private notes (donors never see these) <textarea name="private_notes" rows="3"></textarea></label>
   <p>Save keeps changes private, except status, which updates the donor board straight away for published pets.</p>
   <button value="save">Save</button>
@@ -119,7 +126,13 @@ const db = supabase.createClient('https://dcqeazfgzzilnfizhogn.supabase.co',
   'sb_publishable_Hd4scN683iWkDP3cT33Nfg_ipVUKhhI', { auth: { storageKey: 'sp-staff' } });
 const $ = id => document.getElementById(id);
 const form = $('edit');
-const FIELDS = ['name','species','intake_date','health','vaccinated','dewormed','photo_count','status','private_notes','birth_date'];
+const FIELDS = ['name','species','intake_date','health','vaccinated','dewormed','photo_count','status','private_notes','birth_date',
+  'location_type','pen_number','foster_name','foster_phone','foster_email'];
+const showLocation = () => {
+  const type = form.elements.location_type.value;
+  $('atShelter').hidden = type !== 'shelter';
+  $('atFoster').hidden = type !== 'foster';
+};
 const PUBLIC = FIELDS.slice(0, 8);
 let shelterId, editingId, noteId, pets = [];
 const note = $('note');
@@ -221,10 +234,12 @@ async function list() {
   $('list').replaceChildren(...pets.map(p => {
     const b = document.createElement('button');
     b.className = 'pet';
-    Object.assign(b.dataset, { name: p.name.toLowerCase(), species: p.species, status: p.status });
+    Object.assign(b.dataset, { name: [p.name, p.pen_number, p.foster_name].filter(Boolean).join('\n').toLowerCase(), species: p.species, status: p.status });
     const state = !p.published ? 'not published'
       : PUBLIC.some(f => p[f] !== p.published[f]) ? 'has unpublished changes' : 'published';
-    b.textContent = `${p.name} (${p.species}, ${p.status.replace('_', ' ')}), ${state}`;
+    b.textContent = `${p.name} (${p.species}, ${p.status.replace('_', ' ')}), ${state}`
+      + (p.location_type === 'foster' ? `, foster: ${p.foster_name ?? 'name missing'}`
+        : p.location_type === 'shelter' ? `, pen ${p.pen_number ?? 'missing'}` : '');
     b.onclick = () => open(p);
     return b;
   }));
@@ -294,6 +309,7 @@ function open(pet) {
   editingId = pet?.id;
   form.reset();
   if (pet) FIELDS.forEach(f => form.elements[f].value = pet[f] ?? '');
+  showLocation();
   $('heading').textContent = pet ? 'Update ' + pet.name : 'Add a pet';
   say('');
   show('edit');
@@ -383,6 +399,10 @@ form.onsubmit = async e => {
   const row = Object.fromEntries(FIELDS.map(f => [f, form.elements[f].value.trim()]));
   row.intake_date ||= null;
   row.birth_date ||= null;
+  // Keep only the details that match the chosen location.
+  if (row.location_type !== 'shelter') row.pen_number = '';
+  if (row.location_type !== 'foster') row.foster_name = row.foster_phone = row.foster_email = '';
+  ['location_type','pen_number','foster_name','foster_phone','foster_email'].forEach(f => row[f] ||= null);
   row.photo_count = Number(row.photo_count);
   const buttons = form.querySelectorAll('button');
   buttons.forEach(b => b.disabled = true);
@@ -407,6 +427,7 @@ $('login').onsubmit = async e => {
   say('');
   list().catch(fail);
 };
+form.elements.location_type.onchange = showLocation;
 $('add').onclick = () => open();
 $('write').onclick = () => openNote();
 $('read').onclick = openReader;
