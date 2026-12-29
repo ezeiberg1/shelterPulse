@@ -33,6 +33,10 @@ button.main { background: var(--a); color: #fff; }
   <h2>Care due</h2>
   <div id="due"></div>
   <h2>Pets</h2>
+  <label>Search by name <input id="search" type="search"></label>
+  <label>Species <select id="species"><option value="">Dogs and cats</option><option value="dog">Dogs</option><option value="cat">Cats</option></select></label>
+  <label>Status <select id="statusFilter"><option value="in_care">In care</option><option value="adopted">Adopted</option><option value="transferred">Transferred</option><option value="">All</option></select></label>
+  <p id="count"></p>
   <div id="list"></div>
   <h2>Updates</h2>
   <div id="notes"></div>
@@ -217,6 +221,7 @@ async function list() {
   $('list').replaceChildren(...pets.map(p => {
     const b = document.createElement('button');
     b.className = 'pet';
+    Object.assign(b.dataset, { name: p.name.toLowerCase(), species: p.species, status: p.status });
     const state = !p.published ? 'not published'
       : PUBLIC.some(f => p[f] !== p.published[f]) ? 'has unpublished changes' : 'published';
     b.textContent = `${p.name} (${p.species}, ${p.status.replace('_', ' ')}), ${state}`;
@@ -235,8 +240,21 @@ async function list() {
     return b;
   }));
   if (!updates.length) $('notes').textContent = 'No updates yet.';
+  filterPets();
   show('home');
 }
+
+function filterPets() {
+  const text = $('search').value.trim().toLowerCase();
+  const species = $('species').value, status = $('statusFilter').value;
+  const buttons = [...$('list').querySelectorAll('button')];
+  buttons.forEach(b => b.hidden = !b.dataset.name.includes(text)
+    || (species && b.dataset.species !== species) || (status && b.dataset.status !== status));
+  const shown = buttons.filter(b => !b.hidden).length;
+  $('count').textContent = !buttons.length ? '' : shown
+    ? `Showing ${shown} of ${buttons.length} pets.` : 'No pets match. Try changing the search or filters.';
+}
+['search','species','statusFilter'].forEach(id => $(id).oninput = filterPets);
 
 function openNote(u) {
   hideCare();
